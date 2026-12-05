@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 本地完整验证：pytest 单元/API 测试 + 启动 uvicorn + 端到端 HTTP 校验。
+# 本地完整验证：pytest 单元/API 测试 + 启动 uvicorn + 端到端 HTTP 校验
+# + 内存修复演示（长链中间缓冲峰值不随链长增长）。
 # 用法: bash scripts/verify.sh [PORT]
 set -euo pipefail
 
@@ -13,10 +14,10 @@ if [ -d /tmp/pylibs ] && ! python3 -c "import fastapi" 2>/dev/null; then
   export PYTHONPATH="/tmp/pylibs${PYTHONPATH:+:$PYTHONPATH}"
 fi
 
-echo "== [1/3] pytest =="
+echo "== [1/4] pytest =="
 python3 -m pytest tests
 
-echo "== [2/3] 启动 uvicorn (端口 ${PORT}) =="
+echo "== [2/4] 启动 uvicorn (端口 ${PORT}) =="
 python3 -m uvicorn app.main:app --host 127.0.0.1 --port "${PORT}" > /tmp/edge-uvicorn.log 2>&1 &
 UVI_PID=$!
 cleanup() { kill "${UVI_PID}" 2>/dev/null || true; }
@@ -35,7 +36,10 @@ for i in $(seq 1 40); do
   fi
 done
 
-echo "== [3/3] 端到端 HTTP 校验 =="
+echo "== [3/4] 端到端 HTTP 校验 =="
 python3 scripts/verify_http.py "${BASE}" "${ROOT}/samples"
+
+echo "== [4/4] 内存修复演示（长链峰值不随链长增长）=="
+python3 scripts/demo_memory.py "${BASE}" "${UVI_PID}"
 
 echo "全部验证完成。uvicorn 日志见 /tmp/edge-uvicorn.log"

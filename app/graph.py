@@ -165,3 +165,21 @@ def prepare_graph(req: InferRequest) -> PreparedGraph:
         output_len=output_len,
         input_len=input_len,
     )
+
+
+def tensor_use_counts(prepared: PreparedGraph) -> dict[str, int]:
+    """每个逻辑张量（输入名或节点 id）剩余的“消费次数”。
+
+    - 每被一个下游节点引用计 1 次；
+    - 被 ``graph.outputs`` 点名的张量额外计 1 次（结果组装前必须保住）。
+
+    引擎/参考实现据此做存活分析：节点算完即递减其输入的计数，
+    计数归零的张量不再有任何读者，可立即释放其缓冲（含跨端镜像）。
+    """
+    counts: dict[str, int] = {}
+    for node in prepared.nodes:
+        for ref in node.inputs:
+            counts[ref] = counts.get(ref, 0) + 1
+    for out in prepared.outputs:
+        counts[out] = counts.get(out, 0) + 1
+    return counts

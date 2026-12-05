@@ -5,7 +5,9 @@
 - :class:`SimulatedAccelerator`：用 NumPy 模拟的加速端。它维护“设备显存”
   缓冲，支持 add/mul/relu（clamp 由放置策略硬性排除）；可按故障注入配置
   在只写入部分输出后抛出 :class:`AcceleratorPartialWriteError`，
-  故障对象携带已写入的部分缓冲与写入元素数。
+  故障对象携带已写入的部分缓冲与写入元素数。设备缓冲由引擎按张量存活期
+  管理：张量最后一个消费者算完即由 :meth:`release_buffer` 释放；
+  故障节点没写完的部分缓冲也由引擎立即释放，不滞留在设备内存中。
 """
 
 from __future__ import annotations
@@ -58,6 +60,10 @@ class SimulatedAccelerator:
         # 模拟加速端的设备内存：逻辑张量 id -> 设备上的 ndarray 缓冲
         self.memory: dict[str, np.ndarray] = {}
 
+    def release_buffer(self, tensor_id: str) -> None:
+        """释放设备上指定逻辑张量的缓冲（张量已死或故障未写完时调用）。"""
+        self.memory.pop(tensor_id, None)
+
     def _kernel_output(self, node: NodeSpec, arrays: list[np.ndarray]) -> np.ndarray:
         return compute_op(node.op.value, arrays, lo=node.min, hi=node.max)
 
@@ -76,7 +82,8 @@ class SimulatedAccelerator:
             full = self._kernel_output(node, arrays)
             # 模拟内核只提交了前 written 个元素，其余输出未完成
             device_out[:written] = full[:written]
-            # 部分写入的缓冲留在设备内存中（引擎不会使用它）
+            # 部分写入的缓冲先落在设备内存中，随异常上报；
+            # 引擎捕获故障后负责调用 release_buffer 释放这块没写完的缓冲
             self.memory[tensor_id] = device_out
             raise AcceleratorPartialWriteError(
                 node_id=node.id,
